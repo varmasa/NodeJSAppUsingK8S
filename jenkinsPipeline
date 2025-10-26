@@ -1,0 +1,98 @@
+pipeline {
+    agent any
+    tools {
+        jdk 'java'
+        nodejs 'node'
+    }
+    environment {
+        scanner = tool 'SonarQube'
+    }
+    stages {
+        stage('cleanws') {
+            steps {
+                cleanWs()
+            }
+        }
+        stage('Code') {
+            steps {
+                git "https://github.com/devops0014/k8s-project.git"
+            }
+        }
+        stage('QualityCheck') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh """$scanner/bin/sonar-scanner \
+                    -Dsonar.projectName=nodegame \
+                    -Dsonar.projectKey=nodegame"""
+                }
+            }
+        }
+        stage('QualityGate') {
+            steps {
+                script {
+                    waitForQualityGate abortPipeline: false, credentialsId: 'SonarQube_pwd'
+                }
+            }
+        }
+        stage('Build') {
+            steps {
+                sh "npm install"
+            }
+        }
+        
+        //stage('OWASP') {
+            //steps {
+                //catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                //dependencyCheck additionalArguments: '--scan ./ --disableYarnAudit --disableNodeAudit', odcInstallation: 'DPCheck'
+                //}
+            //}
+        //}
+        
+        stage('ImageGeneration') {
+            steps{
+                sh 'docker build -t saivarma999/nodeproject:gamev2 Tetris-V2'
+            }
+        }
+        stage('TrivyFS') {
+            steps{
+                sh 'trivy fs . > trivy_fs.txt'
+            }
+        }
+        stage('ImageScan') {
+            steps {
+                sh 'trivy image saivarma999/nodeproject:gamev2'
+            }
+        }
+        stage('DockerHub') {
+            steps {
+                script {
+                    withDockerRegistry(credentialsId: 'dockerhub') {
+                        sh 'docker push saivarma999/nodeproject:gamev2'
+                    }
+                }
+            }
+        }
+        stage('Container') {
+            steps {
+                sh 'docker run -itd --name zomcont2 -p 3000:3000 saivarma999/nodeproject:gamev2'
+            }
+        }
+    }
+   post {
+    always {
+        script {
+            def COLOR_MAP = [
+                SUCCESS: 'good',
+                FAILURE: 'danger',
+                UNSTABLE: 'warning',
+                ABORTED: 'warning'
+            ]
+            slackSend(
+                channel: '#new-channel', 
+                color: COLOR_MAP[currentBuild.currentResult],
+                message: "*${currentBuild.currentResult}:* Job ${env.JOB_NAME} \n build ${env.BUILD_NUMBER} \n More info at: ${env.BUILD_URL}"
+            )
+        }
+    }
+ }
+}
